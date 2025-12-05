@@ -1,0 +1,349 @@
+---
+title: "FoMO_Clasical_Test_theory"
+author: "Anastasios Dadiotis"
+toc: true
+toc_float: true
+toc-depth: 5
+format: 
+    html: 
+        theme: lumen
+        code-fold: true
+        fig-align: center
+        embed-resources: true
+    docx: default
+editor: visual
+bibliography: references.bib
+---
+
+# Introduction
+
+FoMO Validation Project. We will do a validation of the Greek version of the FoMO scale [@przybylski2013] under the Classical Test Theory (CTT) framework. We will use Confirmatory Factor Analysis (CFA) to examine the structure of the Greek version of the FoMO scale, multigroup CFA (MGCFA) to investigate measurement invariance among males and females, and reliability analysis.
+
+# Contents
+
+1.  Load libraries, set paths, load data
+
+2.  Descriptive Statistics and correlations
+
+3.  CFA
+
+    1.  CFA model
+
+    2.  Measurement Invariance across Gender
+
+4.  Reliability Analysis
+
+# 1. Load libraries, set paths, load data
+
+*Libraries and paths*
+
+```{r, setup, include=FALSE}
+rm(list = ls())
+knitr::opts_chunk$set(fig.width = 8, collapse = TRUE)
+basepath <- "/Users/anastasiosdadiotes/Documents/fomo\ validation\ project/basepath"
+knitr::opts_knit$set(root.dir = basepath) # to check: getwd(), but note this only works from within chunksgetwd()
+
+```
+
+```{r label='paths and libraries', results='hide', warning=FALSE,message=FALSE}
+
+# Libraries
+library(psych) # for descriptive statistics and exploratory factor analysis (also needs *GPAroation* installed, will load it automatically, but not give error if it's not installed; so make sure you install this together with dependencies)
+library(GPArotation)
+library(dplyr) # for data handling
+library(data.table) # for re-arranging outputs of factor analysis to make nice plots (could be done in dplyr now, but not easily when originally coded)
+library(ggplot2) # for plotting
+library(ggpubr) # for plotting histograms
+library(PerformanceAnalytics) # for plotting correlations
+library(ggcorrplot) # for plotting correlations
+library(sjPlot) # for printing correlation tables
+library(sjmisc) #
+library(parameters)
+library(htmltools) # to include sjPlot results in markdown
+library(outliers) # different test to detect outliers
+library(lavaan) # for confirmatory factor analysis
+library(ltm) # for cronbach a
+library(performance) # for inter-item correlation
+library(lavaanPlot) # for plotting lavaan objects
+library(semTools) # for measurement invariance
+library(mirt) # for item responce theory analysis
+library(reshape2)
+library(lmtest)
+library(mclust) # for clustering
+library(GGally) # for plotting parallel coordinate plot
+library(viridis) # fot a more beautiful plot for parallel coordinate plot
+library(hrbrthemes) # provides themes for axis and plot
+library(bootnet) # for network analysis
+library(networktools) # for network analysis and bridge centrality indices
+library(NetworkComparisonTest) # multiple comparison groups in network analysis
+library(qgraph) # for plotting network analysis results
+library(mgcv) # for Generalized Additive MOdels (GAM)
+library(plotly) # interactive plots
+library(EGAnet) # for exploratory graph analysis
+
+
+# Set paths
+plotFolder <- file.path(basepath, "/results")
+statsFolder <- file.path(basepath, "/figures")
+
+```
+
+*Read file*
+
+```{r label='load data', paged.print=FALSE, results="hide",warning=FALSE,message=FALSE, paged.print=FALSE}
+# read csv file with raw data
+df <- read.csv(file = "/Users/anastasiosdadiotes/Documents/fomo\ validation\ project/FoMO_CTT/FoMO_Clasical_Test_theory/fomo_validation_dataset.csv", header = TRUE)
+
+```
+
+## 2. Descriptive Statistics
+
+*Descriptives statistics, plots and correlations*
+
+```{r label= 'Descriptives statistics, plots and correlations' , paged.print=FALSE, results="hide",warning=FALSE,message=FALSE}
+
+my.data <- df %>% dplyr::select(HOURS, PSMSU, FOMO, DEPRESSION, PLATFORMS)
+
+describe(my.data, na.rm = TRUE, skew = TRUE, ranges = TRUE)
+
+# plot qq plots for normality
+qq.plots <- list()
+
+qq.plots$PSMU <- ggqqplot(df$PSMSU, ylab = "PSNSU")
+qq.plots$FOMO <- ggqqplot(df$FOMO, ylab = "FoMO")
+qq.plots$depression <- ggqqplot(df$DEPRESSION, ylab = "Depression")
+qq.plots$hours <- ggqqplot(df$HOURS, ylab = "Hours spent on SNS")
+qq.plots$platforms <- ggqqplot(df$PLATFORMS, ylab = "Platforms used")
+
+plot.normality <- ggarrange(qq.plots$PSMU, qq.plots$FOMO, qq.plots$depression, qq.plots$hours, qq.plots, nrow = 3, ncol = 2, hjust = 0)
+plot(plot.normality)
+
+
+cordata.log <- (my.data)
+chart.Correlation(cordata.log, histogram = TRUE, pch = 19, )
+
+
+# plot histogram of BSMAS with cutoff points
+BSMAS.histo <- gghistogram(df,
+    x = "PSMSU", bins = 20, xlab = "BSMAS", title = " ",
+    fill = "black", ylab = "# Participants", palette = "jco", ylim = c(0, 120)
+) +
+    geom_vline(xintercept = 19) + geom_vline(xintercept = 24) +
+    annotate("text", x = 19.5, y = 70, label = "Moderate to Severe", hjust = 0, angle = 90) + # ,size=4
+    annotate("text", x = 24.5, y = 60, label = "Severe", hjust = 0, angle = 90)
+
+plot(BSMAS.histo)
+
+```
+
+# 3. Confirmatory Factor Analysis
+
+## CFA Model
+
+In the next chunk we will do a confirmatory factor analysis to fomo scale to measure construct validity. We will use DWLS estimator which is suitable for ordinal data, see Mîndrilă, 2010
+
+For modification indices and the links between error covariances : "ll these links were theoretically justified because linked items reported similar content (Byrne, 2004)." citation ---\> Byrne, B. M. (2004).
+
+```{r label='confirmatory factor analysis', paged.print=FALSE, warning=FALSE,message=FALSE, paged.print=FALSE}
+# select the data
+df_fomo <- df %>% dplyr::select(fomo.1, fomo.2, fomo.3, fomo.4, fomo.5, fomo.6, fomo.7, fomo.8, fomo.9, fomo.10)
+
+
+# set the model
+fomo.model <- "fomo =~fomo.1 + fomo.2 + fomo.3 + fomo.4 +fomo.5 + fomo.6 + fomo.7 + fomo.8 + fomo.9 + fomo.10"
+
+# fit the model
+fomo.model.fit <- cfa(fomo.model, data = df_fomo, estimator = "DWLS", se = "bootstrap", bootstrap = 10000)
+summary(fomo.model.fit, fit.measures = TRUE, standardized = TRUE)
+modificationindices(fomo.model.fit, sort = "True")
+
+write(paste(utils::capture.output(summary(fomo.model.fit, fit.measures = TRUE, standardized = TRUE)), collapse = "\n"), file = file.path("//Users/anastasiosdadiotes/Documents/fomo\ validation\ project/basepath/results", "Fomo.model.txt"))
+
+# plot the model
+lavaanPlot(model = fomo.model.fit, edge_options = list(color = "grey"), coefs = TRUE, stand = TRUE, stars = "latent", sig = .05)
+
+qgraph.lavaan <- (fomo.model.fit)
+
+## results indicate some adequate but not good fit. A careful isnpection of modifications indices suggested a covariance path among the error terms of items 1 and 2 (MI=60.481) and among the error terms of items 7  and 9 (MI=59.692).
+
+# first fit a model with only covariance of the error terms of items 1 and 2
+
+fomo.model.mi.1_2 <- "fomo=~fomo.1 + fomo.2 + fomo.3 + fomo.4 +fomo.5 + fomo.6 + fomo.7 + fomo.8 + fomo.9 + fomo.10
+                fomo.1~~fomo.2"
+
+# fit the model
+fomo.model.fit.1_2 <- cfa(fomo.model.mi.1_2, data = df_fomo, estimator = "DWLS", se = "bootstrap", bootstrap = 10000)
+summary(fomo.model.fit.1_2, fit.measures = TRUE, standardized = TRUE)
+modificationindices(fomo.model.fit.1_2, sort = "True")
+
+write(paste(utils::capture.output(summary(fomo.model.fit.1_2, fit.measures = TRUE, standardized = TRUE)), collapse = "\n"), file = file.path("//Users/anastasiosdadiotes/Documents/fomo\ validation\ project/basepath/results", "Fomo.model.1_2.txt"))
+
+# plot the model
+lavaanPlot(model = fomo.model.fit.1_2, edge_options = list(color = "grey"), coefs = TRUE, covs = TRUE, stand = TRUE, stars = "latent", sig = .05)
+
+# still not an acceptable fit. Next we will fit a model with the covariance of error terms 7 and 9
+
+fomo.model.mi.1_2.7_9 <- "fomo=~fomo.1 + fomo.2 + fomo.3 + fomo.4 +fomo.5 + fomo.6 + fomo.7 + fomo.8 + fomo.9 + fomo.10
+                fomo.1~~fomo.2
+                fomo.7~~fomo.9"
+
+# fit the model
+fomo.model.fit.1_2.7_9 <- cfa(fomo.model.mi.1_2.7_9, data = df_fomo, estimator = "DWLS", se = "bootstrap", bootstrap = 10000)
+summary(fomo.model.fit.1_2.7_9, fit.measures = TRUE, standardized = TRUE)
+modificationindices(fomo.model.fit.1_2.7_9, sort = "True")
+
+write(paste(utils::capture.output(summary(fomo.model.fit.1_2.7_9, fit.measures = TRUE, standardized = TRUE)), collapse = "\n"), file = file.path("//Users/anastasiosdadiotes/Documents/fomo\ validation\ project/basepath/results", "Fomo.model.1_2.7_9.txt"))
+
+# plot the model
+lavaanPlot(model = fomo.model.fit.1_2.7_9, edge_options = list(color = "grey"), coefs = TRUE, covs = TRUE, stand = TRUE, stars = "latent", sig = .05)
+```
+
+## Measurement Invariace across gender
+
+Next we will check for measurement invariance between males and females.
+
+### Measurement Invariance Concept
+
+To be able to make valid group comparisons, we must ensure that the instrument measures the target latent construct(s) with the same factorial structure across groups. If the measurement instrument can sufficiently maintain its factorial structure across groups, it is called measurement invariant (MI). The lack of measurement invariance (i.e., measurement non-variance) indicates that the latent constructs cannot be measured and interpreted in the same way across groups.
+
+To test for measurement invariance, we need to estimate and compare increasingly constrained confirmatory factor analysis (CFA) models with each other:
+
+*Configural invariance model*: A multi-group CFA model fitted for each group separately, without any equality constraints. This model allows us to test whether the same factorial structure holds across all groups.
+
+*Metric invariance model*: A constrained version of the configural model where the factor loadings are assumed to be equal across groups but the intercepts are allowed to vary between groups.
+
+*Scalar invariance model*: A constrained version of the metric model where both the factor loadings and intercepts are assumed to be equal across groups.
+
+*Strict invariance model*: A constrained version of the scalar model where the factor loadings, intercepts, and residual variances are fixed across groups.
+
+Specifically, Δχ2 and ΔCFI across models (configural \>metric \> scalar \> strict) were investigated. It has been suggested that ΔCFI \< .010 as evidence of measurement invariance (Chen, 2007).
+
+Useful paper:
+
+Testing for multigroup invariance using AMOS Graphics: A road less traveled. Structural Equation Modeling: A Multidisciplinary Journal, 11(2), 272--300. <https://> doi.org/10.1207/s15328007sem1102_8
+
+```{r label='measurement incariance', paged.print=FALSE, warning=FALSE,message=FALSE, paged.print=FALSE}
+
+# measurementInvariance(model=fomo.model.fit.1_2.7_9,data=df, group="fylo.1")
+
+# to compute for measurement invariance. First we have to drop fylo=3 beacause there are not enough cases to cary on the analysis
+df.gender <- subset(df, !fylo.1 == "3")
+
+# export csv with only binary gender, also for network analysis comparison -- see below
+# export csv
+write.csv(df.gender, file = "/Users/anastasiosdadiotes/Documents/fomo validation project\ fomo_validation_gender1_2.csv")
+
+
+## cfa with only men and women
+fomo.gender.model <- "fomo=~fomo.1 + fomo.2 + fomo.3 + fomo.4 +fomo.5 + fomo.6 + fomo.7 + fomo.8 + fomo.9 + fomo.10
+                fomo.1~~fomo.2
+                fomo.7~~fomo.9"
+
+# fit the model for configural invariance
+fomo.gender.model.configural.invariance <- lavaan::cfa(fomo.gender.model, data = df.gender, estimator = "DWLS", group = "fylo.1")
+summary(fomo.gender.model.configural.invariance, fit.measures = TRUE, standardized = TRUE)
+modificationindices(fomo.gender.model.configural.invariance, sort = "True")
+
+# to test for weak invariance
+fomo.gender.weak.invariance <- cfa(fomo.gender.model, data = df.gender, estimator = "DWLS", group = "fylo.1", group.equal = "loadings")
+summary(fomo.gender.weak.invariance, fit.measures = TRUE, standardized = TRUE)
+
+# strong invariance
+fomo.gender.strong.invariance <- cfa(fomo.gender.model, data = df.gender, estimator = "DWLS", group = "fylo.1", group.equal = c("intercepts", "loadings"))
+summary(fomo.gender.strong.invariance, fit.measures = TRUE, standardized = TRUE)
+
+# model comparison tests
+lavTestLRT(fomo.gender.model.configural.invariance, fomo.gender.weak.invariance, fomo.gender.strong.invariance)
+
+
+
+# measurement invariance
+measurementInvariance(model = fomo.gender.model, data = df.gender, group = "fylo.1")
+
+```
+
+*Results of measurement Invariance analysis suggest a strict invariance*
+
+## 4. Reliability Analysis
+
+After establishing construct validity we will then check reliability of the scale using cronbach a and inter-item correlations (Classic Test Theory).
+
+```{r label='reliability analysis', paged.print=FALSE, results="hide",warning=FALSE,message=FALSE, }
+
+# fomo items
+fomo.items <- dplyr::select(df, starts_with("fomo."))
+
+# calculation of cronbach α
+cronbach.alpha(fomo.items) # result a=0.808
+
+# reliability analysis of fomo items.
+
+reliability_analysis_fomo_scale <- psych::alpha(fomo.items)
+
+reliability_analysis_fomo_scale
+# calculation of inter item correlation
+
+fomo.cor <- cor(fomo.items)
+
+ggcorrplot::ggcorrplot(cor(fomo.items))
+
+
+# sjplot plot items likert scale. Nice for visualization
+
+# categories
+
+categories <- c("Not at all true of me", "Slightly true of me", "Moderately true of me", "Very true of me", "Extremely true of me")
+
+plot_likert <- sjPlot::plot_likert(fomo.items, catcount = 5, geom.colors = "RdBu", legend.labels = categories)
+plot_likert + theme_bw()
+plot_likert
+
+
+
+# plot correlation heat map
+melted_cormat <- reshape2::melt(fomo.items)
+
+
+
+
+# Get lower triangle of the correlation matrix
+get_lower_tri <- function(fomo.cor) {
+    fomo.cor[upper.tri(fomo.cor)] <- NA
+    return(fomo.cor)
+}
+# Get upper triangle of the correlation matrix
+get_upper_tri <- function(fomo.cor) {
+    fomo.cor[lower.tri(fomo.cor)] <- NA
+    return(fomo.cor)
+}
+
+upper_tri <- get_upper_tri(fomo.cor)
+upper_tri
+
+
+
+# Melt the correlation matrix
+library(reshape2)
+melted_cormat <- melt(upper_tri, na.rm = TRUE)
+# Heatmap
+library(ggplot2)
+ggplot(data = melted_cormat, aes(Var2, Var1, fill = value)) +
+    geom_tile(color = "white") +
+    scale_fill_gradient2(
+        low = "blue", high = "red", mid = "white",
+        midpoint = 0, limit = c(-1, 1), space = "Lab",
+        name = "Pearson\nCorrelation"
+    ) +
+    theme_minimal() +
+    theme(axis.text.x = element_text(
+        angle = 45, vjust = 1,
+        size = 12, hjust = 1
+    )) +
+    coord_fixed()
+
+# find inter-item correlation
+inter_item_correlation <- item_intercor(fomo.cor, method = "pearson")
+print(inter_item_correlation) # results suggest that inter-item correlation is 0.29
+
+# “Ideally, the average inter-item correlation for a set of items should be between .20 and .40, suggesting that while the items are reasonably homogenous, they do contain sufficiently unique variance so as to not be isomorphic with each other. When values are lower than .20, then the items may not be representative of the same content domain. If values are higher than .40, the items may be only capturing a small bandwidth of the construct.” (Piedmont 2014).
+```

@@ -1,0 +1,223 @@
+---
+title: "FoMO Item Response Theory"
+author: "Anastasios Dadiotis"
+date: "9/15/2023"
+toc: true
+toc_float: true
+toc-depth: 5
+format: 
+    html: 
+        theme: lumen
+        fig-align: center
+        embed-resources: true
+    docx: default
+editor: visual
+bibliography: references.bib
+---
+
+## Introduction
+
+An investigation of the FoMO scale [@przybylski2013] under the Item Response Theory framework.
+
+## Libraries and paths
+
+```{r, setup, include=FALSE}
+rm(list = ls())
+knitr::opts_chunk$set(fig.width = 8, collapse = TRUE)
+basepath <- "/Users/anastasiosdadiotes/Documents/fomo\ validation\ project/basepath"
+knitr::opts_knit$set(root.dir = basepath) # to check: getwd(), but note this only works from within chunksgetwd()
+
+```
+
+```{r label='paths and libraries', results='hide', warning=FALSE,message=FALSE, paged.print=FALSE}
+
+# Libraries
+library(psych) # for descriptive statistics and exploratory factor analysis (also needs *GPAroation* installed, will load it automatically, but not give error if it's not installed; so make sure you install this together with dependencies)
+library(GPArotation)
+library(dplyr) # for data handling
+library(data.table) # for re-arranging outputs of factor analysis to make nice plots (could be done in dplyr now, but not easily when originally coded)
+library(ggplot2) # for plotting
+library(ggpubr) # for plotting histograms
+library(PerformanceAnalytics) # for plotting correlations
+library(ggcorrplot) # for plotting correlations
+library(sjPlot) # for printing correlation tables
+library(sjmisc) #
+library(parameters)
+library(htmltools) # to include sjPlot results in markdown
+library(outliers) # different test to detect outliers
+library(lavaan) # for confirmatory factor analysis
+library(ltm) # for cronbach a
+library(performance) # for inter-item correlation
+library(lavaanPlot) # for plotting lavaan objects
+library(semTools) # for measurement invariance
+library(mirt) # for item responce theory analysis
+library(reshape2)
+library(lmtest)
+library(mclust) # for clustering
+library(GGally) # for plotting parallel coordinate plot
+library(viridis) # fot a more beautiful plot for parallel coordinate plot
+library(hrbrthemes) # provides themes for axis and plot
+library(bootnet) # for network analysis
+library(networktools) # for network analysis and bridge centrality indices
+library(NetworkComparisonTest) # multiple comparison groups in network analysis
+library(qgraph) # for plotting network analysis results
+library(mgcv) # for Generalized Additive MOdels (GAM)
+library(plotly) # interactive plots
+library(EGAnet) # for exploratory graph analysis
+library(corrplot) # for plotting correlation matrix
+
+
+
+# Set paths
+plotFolder <- file.path(basepath, "/results")
+statsFolder <- file.path(basepath, "/figures")
+
+```
+
+```{r label='load data', paged.print=FALSE, results="hide",warning=FALSE,message=FALSE, paged.print=FALSE}
+# read csv file with raw data
+setwd("~/Documents/fomo validation project")
+df <- read.csv(file = "/Users/anastasiosdadiotes/Documents/fomo\ validation\ project/FoMO_IRT/FoMO_Item_Respnse_Theory/fomo_validation_dataset.csv", header = TRUE)
+
+```
+
+## Descriptives statistics, plots and correlations
+
+```{r label= 'Descriptives statistics, plots and correlations' , paged.print=FALSE, warning=FALSE,message=FALSE}
+
+my.data <- df %>% dplyr::select(HOURS, PSMSU, FOMO, DEPRESSION, PLATFORMS)
+
+describe(my.data, na.rm = TRUE, skew = TRUE, ranges = TRUE)
+
+# plot histogram of BSMAS with cutoff points
+BSMAS.histo <- gghistogram(df,
+    x = "PSMSU", bins = 20, xlab = "BSMAS", title = " ",
+    fill = "black", ylab = "# Participants", palette = "jco", ylim = c(0, 120)
+) +
+    geom_vline(xintercept = 19) + geom_vline(xintercept = 24) +
+    annotate("text", x = 19.5, y = 70, label = "Moderate to Severe", hjust = 0, angle = 90) + # ,size=4
+    annotate("text", x = 24.5, y = 60, label = "Severe", hjust = 0, angle = 90)
+
+plot(BSMAS.histo)
+
+# plot correlation matrix
+
+# change names for better visualization
+my_data_cor = my.data %>%
+            mutate(DEPR. = DEPRESSION,
+                   PLAT. = PLATFORMS,
+                   ) %>%
+            select(HOURS, PSMSU, FOMO, DEPR., PLAT.)
+
+corrplot.mixed(cor(my_data_cor))
+
+```
+
+## Item Responce Theory
+
+*for the item response theory a lot of work is based on* <https://bookdown.org/bean_jerry/using_r_for_social_work_research/item-response-theory.html>
+
+According to Baker (2001) [@baker2001; @baker2017] , items with discrimination/slope (a) greater than 1.7 are considered highly informative. The ranges are as follows: 0 is 'none' 0.01-0.34 is 'very low'; 0.35-0.64 is 'low'; 0.65-1.34 is 'moderate'; 1.35-1.69 is 'high'; =\> 1.7 is 'very high' + infinity is 'perfect'.
+
+```{r label='item responce theory', paged.print=FALSE, warning=FALSE,message=FALSE}
+
+# select only fomo items to run the item responce theory analysis
+
+fomo.items <- dplyr::select(df, starts_with("fomo."))
+
+# run irt analysis
+irt.fomo <- (mirt(fomo.items, 1, verbose = FALSE, itemtype = "graded", SE = TRUE))
+
+```
+
+### M2 index model fit
+
+We will assess model fit using an index, M2, which is specifically designed to assess the fit of item response models for ordinal data. We used the M2-based root mean square error of approximation as the primary fit index. We also used the standardized root mean square residual (SRMSR) and comparative fit index (CFI) to assess adequacy of model fit.
+
+```{r label='M2_index', paged.print=FALSE, warning=FALSE,message=FALSE}
+M2(irt.fomo, type = "C2", calcNULL = FALSE)
+
+```
+
+### Item fit
+
+A second area of of interest is to assess how well each item fits the model. For this assessment, we use a recommended index--S-X2. The mirt implementation of S-X2 computes an RMSEA value which can be used to assess degree of item fit. Values less than .06 are considered evidence of adequate fit.
+
+```{r label='item fit', paged.print=FALSE, warning=FALSE,message=FALSE}
+itemfit(irt.fomo)
+```
+
+### IRT parameters
+
+A slope parameter is a measure of how well an item differentiates respondents with different levels of the latent trait. Larger values, or steeper slopes, are better at differentiating theta. A slope also can be interpreted as an indicator of the strength of a relationship between and item and latent trait, with higher slope values corresponding to stronger relationships.
+
+Location parameters (b-parameters) also are listed for each item. Location parameters are interpreted as the value of theta that corresponds to a .5 probability of responding at or above that location on an item. There are m-1 location parameters where m refers to the number of response categories on the response scale. The location parameters indicate that responses covered a wide range of the latenet trait.
+
+```{r label='IRT parameters', paged.print=FALSE, warning=FALSE,message=FALSE,}
+
+IRT_parms <- coef(irt.fomo, IRTpars = TRUE, simplify = TRUE)
+IRT_parms$items
+
+# Factor loadings
+summary(irt.fomo)
+```
+
+### IRT Plots
+
+Category characteristics curve
+
+It often is of interest to examine the probabilities of responding to specific categories in an item's response scale. These probabilities are graphically displayed in the category response curves (CRCs) shown below.
+
+Each symmetrical curve represents the probability of endorsing a response category (P1 = 'Strongly disagree', P2 = 'Disagree", P3 = "Can't decide", P4 = "Agree", and P5 = "Strongly agree). These curves have a functional relationship with theta; As theta increases, the probability of endorsing a category increases and then decreases as responses transition to the next higher category. The CRCs indicate that the response categories cover a wide range of theta.
+
+Information is a statistical concept that refers to the ability of an item to accurately estimate scores on theta. Item level information clarifies how well each item contributes to score estimation precision with higher levels of information leading to more accurate score estimates.
+
+In polytomous models, the amount of information an item contributes depends on its slope parameter-----the larger the parameter, the more information the item provides. Further, the farther apart the location parameters (b1, b2, b3, b4), the more information the item provides. Typically, an optimally informative polytomous item will have a large location and broad category coverage (as indicated by location parameters) over theta.
+
+```{r label='IRT plots', paged.print=FALSE, warning=FALSE,message=FALSE}
+plot(irt.fomo,
+    type = "trace", which.item = c(1, 2, 3, 4, 5, 6, 7, 8, 9, 10), facet_items = T,
+    as.table = TRUE, auto.key = list(points = F, lines = T, columns = 4, space = "top", cex = .8),
+    theta_lim = c(-3, 3),
+    main = ""
+)
+
+
+# item information curves
+plot(irt.fomo,
+    type = "infotrace", which.item = c(1, 2, 3, 4, 5, 6, 7, 8, 9, 10), facet_items = T,
+    as.table = TRUE, auto.key = list(points = F, lines = T, columns = 1, space = "right", cex = .8),
+    theta_lim = c(-3, 3),
+    main = ""
+)
+
+# Scale information and conditional standard errors
+plot(irt.fomo,
+    type = "infoSE", theta_lim = c(-3, 3),
+    main = ""
+)
+
+```
+
+### Conditional reliability
+
+IRT approaches the concept of scale reliability differently than the traditional classical test theory approach using coefficient alpha or omega. The CTT approach assumes that reliability is based on a single value that applies to all scale scores.
+
+```{r label='IRT conditional reliabilities', paged.print=FALSE, warning=FALSE,message=FALSE}
+plot(irt.fomo,
+    type = "rxx", theta_lim = c(-3, 3),
+    main = ""
+)
+
+# It also is possible to compute a single IRT reliability estimate.
+marginal_rxx(irt.fomo)
+```
+
+### Theta Scores
+
+As a next step, we used model parameters to generate estimates of student theta scores. These scores are referred to as person parameters in IRT (they are called factor scores in CFA). We used a latent trait scoring procedure called expected a posteriori (EAP) estimation to generate the scores. Keep in mind the estimates are in the theta (standard normal) metric so they are z-like scores. Thus, IRT model-based scores have favorable properties that improve on a summed score approach. First, model-based scores reflect the impacts of parameter estimates obtained from the IRT model used. As a result, because they are weighted by item parameters, theta score estimates often show more variability than summed scores. They also can be interpreted in the standard normal framework; because they are given in a standard normal metric, we can use our knowledge of the standard normal distribution to make score comparisons across individuals. For example, someone with a theta score of 1.0 is one standard deviation above average and we can expect that 84% of the sample to have lower scores and 16% to have higher scores. Other comparisons of interest based on standard normal characteristics are possible.
+
+```{r label='Theta scores', paged.print=FALSE, warning=FALSE,message=FALSE}
+plot(irt.fomo, type = "score", theta_lim = c(-3, 3), main = "")
+
+```
